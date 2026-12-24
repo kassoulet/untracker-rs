@@ -1,6 +1,7 @@
 use anyhow::{anyhow, Result};
 use hound::{WavSpec, WavWriter};
 use log::info;
+use mpt::InterpolationMode;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,12 +41,12 @@ pub enum ResampleMethod {
 }
 
 impl ResampleMethod {
-    pub fn to_openmpt_filter_length(self) -> i32 {
+    pub fn to_interpolation_mode(self) -> InterpolationMode {
         match self {
-            ResampleMethod::Nearest => 1,
-            ResampleMethod::Linear => 2,
-            ResampleMethod::Cubic => 4,
-            ResampleMethod::Sinc => 8,
+            ResampleMethod::Nearest => InterpolationMode::Nearest,
+            ResampleMethod::Linear => InterpolationMode::Linear,
+            ResampleMethod::Cubic => InterpolationMode::Cubic,
+            ResampleMethod::Sinc => InterpolationMode::WindowedSinc8,
         }
     }
 }
@@ -61,7 +62,16 @@ pub struct ExportOptions {
     #[allow(dead_code)]
     pub vorbis_quality: u32,
     pub resample: ResampleMethod,
+    /// Stereo separation in percent (0-200).
     pub stereo_separation: i32,
+}
+
+impl ExportOptions {
+    /// Map stereo separation in percent (0-200) to the `mpt` range (0-128).
+    /// Values above 100 percent clamp to full stereo.
+    pub fn stereo_separation_value(&self) -> u8 {
+        ((self.stereo_separation.clamp(0, 100) * 128 + 50) / 100) as u8
+    }
 }
 
 pub fn write_audio_file<P: AsRef<Path>>(
@@ -121,8 +131,8 @@ fn write_wav_file(samples: &[i16], filename: &Path, options: &ExportOptions) -> 
 #[cfg(feature = "vorbis")]
 fn write_vorbis_file(samples: &[i16], filename: &Path, options: &ExportOptions) -> Result<()> {
     use std::fs::File;
-    use std::io::Write;
-    let mut file = File::create(filename)?;
+    use std::io::{BufWriter, Write};
+    let mut file = BufWriter::new(File::create(filename)?);
     // Placeholder for real vorbis encoding
     file.write_all(b"OggS")?;
     file.write_all(&options.sample_rate.to_le_bytes())?;
@@ -130,6 +140,7 @@ fn write_vorbis_file(samples: &[i16], filename: &Path, options: &ExportOptions) 
     for &sample in samples {
         file.write_all(&sample.to_le_bytes())?;
     }
+    file.flush()?;
     Ok(())
 }
 
@@ -205,13 +216,14 @@ fn write_opus_file(samples: &[i16], filename: &Path, options: &ExportOptions) ->
 #[cfg(feature = "flac")]
 fn write_flac_file(samples: &[i16], filename: &Path, options: &ExportOptions) -> Result<()> {
     use std::fs::File;
-    use std::io::Write;
-    let mut file = File::create(filename)?;
+    use std::io::{BufWriter, Write};
+    let mut file = BufWriter::new(File::create(filename)?);
     file.write_all(b"fLaC")?;
     file.write_all(&options.sample_rate.to_le_bytes())?;
     file.write_all(&[options.bit_depth as u8])?;
     for &sample in samples {
         file.write_all(&sample.to_le_bytes())?;
     }
+    file.flush()?;
     Ok(())
 }

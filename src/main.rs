@@ -2,8 +2,7 @@ use anyhow::{anyhow, Result};
 use clap::{Parser, ValueEnum};
 use indicatif::{ProgressBar, ProgressStyle};
 use log::info;
-use openmpt::ext::ModuleExt;
-use openmpt::module::Logger;
+use mpt::parse_module;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -11,7 +10,7 @@ use untracker::{render_stem, AudioFormat, ExportOptions, ResampleMethod};
 
 #[derive(Parser)]
 #[command(author, version, about, long_about = None)]
-/// Untracker: Stem extractor for tracker modules (MOD, S3M, XM, IT, etc.)
+/// Untracker: Stem extractor for tracker modules (MOD, S3M, XM, IT, MPTM)
 struct Args {
     /// Input module file path
     #[arg(short, long)]
@@ -49,7 +48,7 @@ struct Args {
     #[arg(long, default_value_t = 5)]
     vorbis_quality: u32,
 
-    /// Stereo separation in percent (0-200)
+    /// Stereo separation in percent (0-200, values above 100 clamp to full stereo)
     #[arg(long, default_value_t = 100)]
     stereo_separation: u32,
 
@@ -137,19 +136,16 @@ fn main() -> Result<()> {
     info!("Loading module file: {}", args.input);
 
     let buffer = read_file_to_buffer(&args.input)?;
-    let module_ext = ModuleExt::from_memory(&buffer, Logger::None, &[])
-        .map_err(|_| anyhow!("Failed to load module"))?;
-
-    let mut module = module_ext.get_module();
-    let num_instruments = module.get_num_instruments();
-    let num_samples = module.get_num_samples();
+    let module = parse_module(&buffer).map_err(|_| anyhow!("Failed to load module"))?;
+    let num_instruments = module.instruments.len();
+    let num_samples = module.samples.len();
 
     let stem_name = Path::new(&args.input)
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("stem");
 
-    let indices: Vec<i32> = (0..(if num_instruments > 0 {
+    let indices: Vec<usize> = (0..(if num_instruments > 0 {
         num_instruments
     } else {
         num_samples

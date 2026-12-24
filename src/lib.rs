@@ -2,14 +2,38 @@ pub mod audio;
 
 use anyhow::{anyhow, Result};
 pub use audio::{write_audio_file, AudioFormat, ExportOptions, ResampleMethod};
-use openmpt::ext::ModuleExt;
-use openmpt::module::Logger;
-
 use indicatif::ProgressBar;
+use mpt::module::OrderEntry;
+use mpt::{parse_module, Player, RenderConfig};
+
+fn sample_to_i16(sample: f32) -> i16 {
+    (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16
+}
+
+/// Progress in percent from the current order and row.
+fn song_progress(player: &Player) -> f64 {
+    let module = player.module();
+    let total_orders = module.orders.len();
+    if total_orders == 0 {
+        return 0.0;
+    }
+    let position = player.position();
+    let order = position.order.min(total_orders - 1);
+    let rows = match module.orders.get(order) {
+        Some(OrderEntry::Pattern(index)) => module
+            .patterns
+            .get(*index as usize)
+            .map(|pattern| pattern.rows.max(1) as f64)
+            .unwrap_or(64.0),
+        _ => 64.0,
+    };
+    let row_fraction = (position.row as f64 / rows).min(1.0);
+    ((order as f64 + row_fraction) / total_orders as f64).clamp(0.0, 1.0) * 100.0
+}
 
 pub fn render_stem(
     buffer: &[u8],
-    index: i32,
+    index: usize,
     is_instrument: bool,
     output_dir: &str,
     base_name: &str,
@@ -50,28 +74,24 @@ pub fn render_stem(
         output_dir
     );
 
-    let module_ext = ModuleExt::from_memory(buffer, Logger::None, &[])
-        .map_err(|_| anyhow!("Failed to re-load module for rendering"))?;
-
-    let interactive = module_ext
-        .get_interactive_interface()
-        .ok_or_else(|| anyhow!("Interactive interface not available"))?;
-
-    let mut module = module_ext.get_module();
-
-    // Configure render parameters
-    module.set_render_interpolation_filter_length(options.resample.to_openmpt_filter_length());
-    module.set_render_stereo_separation(options.stereo_separation);
-
+    let module =
+        parse_module(buffer).map_err(|_| anyhow!("Failed to re-load module for rendering"))?;
     let count = if is_instrument {
-        module.get_num_instruments()
+        module.instruments.len()
     } else {
-        module.get_num_samples()
+        module.samples.len()
     };
+
+    let mut config = RenderConfig::default();
+    config.sample_rate = options.sample_rate as f64;
+    config.interpolation = options.resample.to_interpolation_mode();
+    config.stereo_separation = Some(options.stereo_separation_value());
+
+    let mut player = Player::new(module, config);
 
     // Mute everything except the target
     for i in 0..count {
-        interactive.set_instrument_mute_status(&module_ext, i, i != index);
+        player.set_instrument_muted(i, i != index);
     }
 
     let ext_str = match options.format {
@@ -95,61 +115,34 @@ pub fn render_stem(
 
     log::debug!("Writing to: {}", output_path.display());
 
-    // Use a larger buffer to reduce FFI overhead and improve throughput
-    let mut samples = vec![0i16; 32768];
+    // Use small blocks so the trailing silence after the song ends is short.
+    let mut stereo_buffer = vec![0.0f32; 4096 * 2];
+    let mut all_audio = Vec::new();
+    let mut last_percentage = 0u64;
 
-    // Pre-allocate the audio vector based on the estimated duration to avoid multiple reallocations
-    let total_duration = module_ext.get_duration_seconds();
-    let estimated_samples = if total_duration > 0.0 {
-        (total_duration * options.sample_rate as f64 * options.channels as f64).ceil() as usize
-    } else {
-        0
-    };
-    let mut all_audio = Vec::with_capacity(estimated_samples);
-    let mut last_percentage = 0.0;
+    while !player.is_finished() {
+        player.render(&mut stereo_buffer);
 
-    loop {
-        let rendered = if options.channels == 2 {
-            module_ext.read_interleaved_stereo(options.sample_rate as i32, &mut samples)
+        if options.channels == 2 {
+            all_audio.extend(stereo_buffer.iter().map(|&sample| sample_to_i16(sample)));
         } else {
-            module.read_mono(options.sample_rate as i32, &mut samples[..16384])
-        };
-
-        if rendered == 0 {
-            break;
+            for frame in stereo_buffer.as_chunks::<2>().0 {
+                all_audio.push(sample_to_i16((frame[0] + frame[1]) * 0.5));
+            }
         }
 
-        let num_samples_to_copy = rendered * (options.channels as usize);
-        all_audio.extend_from_slice(&samples[..num_samples_to_copy]);
-
-        // Progress tracking and early exit for modules with infinite loops
         if let Some(pb) = progress_bar {
-            let current_position = module_ext.get_position_seconds();
-            let percentage = if total_duration > 0.0 {
-                (current_position / total_duration) * 100.0
-            } else {
-                0.0
-            };
-
+            let percentage = song_progress(&player);
             // Only update progress bar message when the rounded percentage changes
             let rounded_percentage = (percentage as u64).min(100);
-            if rounded_percentage > last_percentage as u64 {
-                last_percentage = rounded_percentage as f64;
+            if rounded_percentage > last_percentage {
+                last_percentage = rounded_percentage;
                 pb.set_message(format!(
                     "{} {} - {:.1}% complete",
                     type_label,
                     index + 1,
                     percentage
                 ));
-            }
-
-            if total_duration > 0.0 && current_position >= total_duration {
-                break;
-            }
-        } else if total_duration > 0.0 {
-            // Even without progress bar, check for completion if duration is known
-            if module_ext.get_position_seconds() >= total_duration {
-                break;
             }
         }
     }
@@ -175,13 +168,47 @@ pub fn render_stem(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mpt::InterpolationMode;
 
     #[test]
     fn test_resample_method_mapping() {
-        assert_eq!(ResampleMethod::Nearest.to_openmpt_filter_length(), 1);
-        assert_eq!(ResampleMethod::Linear.to_openmpt_filter_length(), 2);
-        assert_eq!(ResampleMethod::Cubic.to_openmpt_filter_length(), 4);
-        assert_eq!(ResampleMethod::Sinc.to_openmpt_filter_length(), 8);
+        assert_eq!(
+            ResampleMethod::Nearest.to_interpolation_mode(),
+            InterpolationMode::Nearest
+        );
+        assert_eq!(
+            ResampleMethod::Linear.to_interpolation_mode(),
+            InterpolationMode::Linear
+        );
+        assert_eq!(
+            ResampleMethod::Cubic.to_interpolation_mode(),
+            InterpolationMode::Cubic
+        );
+        assert_eq!(
+            ResampleMethod::Sinc.to_interpolation_mode(),
+            InterpolationMode::WindowedSinc8
+        );
+    }
+
+    #[test]
+    fn test_stereo_separation_mapping() {
+        let mut options = ExportOptions {
+            format: AudioFormat::Wav,
+            sample_rate: 44100,
+            channels: 2,
+            bit_depth: 16,
+            opus_bitrate: 128,
+            vorbis_quality: 5,
+            resample: ResampleMethod::Sinc,
+            stereo_separation: 0,
+        };
+        assert_eq!(options.stereo_separation_value(), 0);
+        options.stereo_separation = 50;
+        assert_eq!(options.stereo_separation_value(), 64);
+        options.stereo_separation = 100;
+        assert_eq!(options.stereo_separation_value(), 128);
+        options.stereo_separation = 200;
+        assert_eq!(options.stereo_separation_value(), 128);
     }
 
     #[test]

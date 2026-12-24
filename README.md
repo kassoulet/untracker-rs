@@ -1,11 +1,11 @@
 # Untracker
 
-Untracker is a high-quality stem extraction tool for tracker music modules (MOD, S3M, XM, IT, etc.). It leverages the `libopenmpt` extension API to provide true isolation for instruments and samples, ensuring that each extracted stem is clean and free from interference from other tracks.
+Untracker is a stem extraction tool for tracker music modules (MOD, S3M, XM, IT and MPTM). It uses the pure Rust `mpt` crate and its instrument/sample mute control to isolate each instrument or sample into its own stem.
 
 ## Features
 
-- **True Isolation**: Uses the OpenMPT Interactive Interface to mute/unmute instruments at the engine level.
-- **Broad Format Support**: Supports all formats handled by `libopenmpt` (over 400 formats).
+- **True Isolation**: Uses `mpt`'s instrument/sample mute control to mute all other instruments or samples during playback.
+- **Format Support**: Supports MOD, S3M, XM, IT and MPTM modules.
 - **Flexible Output**: Supports WAV, Ogg Vorbis, Opus, and FLAC (feature-gated).
 - **Smart Detection**: Automatically detects whether to use instrument-based or sample-based isolation.
 - **Parallel Processing**: Extract multiple stems simultaneously with the `--parallel` flag.
@@ -16,21 +16,23 @@ Untracker is a high-quality stem extraction tool for tracker music modules (MOD,
 
 ### Prerequisites
 
-- Rust (latest stable)
-- `libopenmpt-dev` and `pkg-config` (Linux/macOS)
+- Rust 1.88 or newer
+- No system libraries are needed for the default build.
 
 ### Building
 
-Standard build (requires `libopenmpt` installed on the system):
+Standard build:
 ```bash
 cargo build --release
 ```
 
-Static build (builds `libopenmpt` from source and bundles it):
+Static build (static C runtime on the host target, or fully static with musl):
 ```bash
 make static
+make musl
 ```
 
+The `musl` target requires the musl Rust target: `rustup target add x86_64-unknown-linux-musl`.
 
 ## Usage
 
@@ -60,7 +62,7 @@ untracker --input my_module.xm --output-dir ./stems --format wav
       --vorbis-quality <VORBIS_QUALITY>
           Vorbis quality level (0-10) [default: 5]
       --stereo-separation <STEREO_SEPARATION>
-          Stereo separation in percent (0-200) [default: 100]
+          Stereo separation in percent (0-200, values above 100 clamp to full stereo) [default: 100]
   -p, --parallel
           Render stems in parallel
   -h, --help
@@ -79,12 +81,17 @@ untracker --input my_module.xm --output-dir ./stems --format wav
 #### Advanced Options
 
 - **Sample Rate**: Supports any sample rate (though Opus is limited to 8, 12, 16, 24, or 48 kHz)
-- **Channels**: 1 (mono) or 2 (stereo)
+- **Channels**: 1 (mono) or 2 (stereo). Mono is the average of the left and right channels.
 - **Resampling**: Choose from nearest neighbor, linear, cubic, or sinc interpolation
-- **Stereo Separation**: Adjust left/right channel separation (0% = mono, 100% = normal, 200% = exaggerated)
+- **Stereo Separation**: 0% = mono, 100% = full stereo. Values between 0 and 100 scale linearly. Values above 100% are clamped to full stereo.
 - **Bit Depth**: 16-bit or 24-bit for lossless formats
 - **Opus Bitrate**: Custom bitrate from 64 kbps to 512 kbps
 - **Vorbis Quality**: Scale from 0 (lowest) to 10 (highest)
+
+## Notes
+
+- Untracker uses `mpt` for parsing and playback. Playback is close to libopenmpt, but it is not identical in every case.
+- `mpt` does not implement glissando, S3M/IT finetune, full IT MIDI output, Startrekker AM, or MPTM OPL FM instruments.
 
 ## Examples
 

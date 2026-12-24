@@ -18,16 +18,17 @@ jobs:
       with:
         submodules: recursive
 
-    - name: Install dependencies
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y libopenmpt-dev libmpg123-dev libvorbis-dev libogg-dev
-
     - name: Build
       run: cargo build --verbose
 
     - name: Run tests
       run: cargo test --verbose
+
+    - name: Build with all formats
+      run: cargo build --verbose --features all_formats
+
+    - name: Run tests with all formats
+      run: cargo test --verbose --features all_formats
 
     - name: Run clippy
       run: cargo clippy -- -D warnings
