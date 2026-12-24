@@ -4,39 +4,32 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-openmpt = { path = "crates/openmpt" }
+mpt = "0.2.0"
 hound = "3.5"  # For WAV file output
 clap = { version = "4.0", features = ["derive"] }  # For command-line parsing
 anyhow = "1.0"  # For error handling
-thiserror = "1.0"  # For custom error types
 rayon = "1.8"  # For parallel processing
 indicatif = { version = "0.17", features = ["rayon"] }  # For progress bars
 log = "0.4"  # For structured logging
 env_logger = "0.10"  # For logging initialization
 chrono = { version = "0.4", features = ["clock"] }  # For timestamps in logs
-symphonia = { version = "0.5.5", features = ["flac", "pcm", "ogg"], optional = true }  # For FLAC and Vorbis encoding
 opus = { version = "0.3.1", optional = true }  # For Opus encoding
 ogg = { version = "0.9", optional = true }  # For Ogg encapsulation
-flacenc = { version = "0.5.1", optional = true }  # For FLAC encoding
-
-[workspace]
-members = [
-    ".",
-    "crates/openmpt",
-    "crates/openmpt-sys",
-]
 
 [features]
 default = []
-vorbis = ["dep:symphonia", "dep:ogg"]
+vorbis = ["dep:ogg"]
 opus = ["dep:opus", "dep:ogg"]
-flac = ["dep:flacenc", "dep:symphonia"]
+flac = []
 all_formats = ["vorbis", "opus", "flac"]
 
 [dev-dependencies]
 assert_cmd = "2.0"
 predicates = "3.0"
 tempfile = "3.8"
+
+[profile.test]
+opt-level = 2
 
 [profile.release]
 opt-level = 3
