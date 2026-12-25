@@ -14,13 +14,15 @@ log = "0.4"  # For structured logging
 env_logger = "0.10"  # For logging initialization
 chrono = { version = "0.4", features = ["clock"] }  # For timestamps in logs
 opus = { version = "0.3.1", optional = true }  # For Opus encoding
-ogg = { version = "0.9", optional = true }  # For Ogg encapsulation
+ogg = { version = "0.9", optional = true }  # For Ogg encapsulation of Opus
+oxivorbis = { version = "0.1.0", optional = true }  # For Vorbis encoding
+flacenc = { version = "0.5.1", optional = true }  # For FLAC encoding
 
 [features]
 default = []
-vorbis = ["dep:ogg"]
+vorbis = ["dep:oxivorbis"]
 opus = ["dep:opus", "dep:ogg"]
-flac = []
+flac = ["dep:flacenc"]
 all_formats = ["vorbis", "opus", "flac"]
 
 [dev-dependencies]

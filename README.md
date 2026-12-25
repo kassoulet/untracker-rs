@@ -17,7 +17,8 @@ Untracker is a stem extraction tool for tracker music modules (MOD, S3M, XM, IT 
 ### Prerequisites
 
 - Rust 1.88 or newer
-- No system libraries are needed for the default build.
+- No system libraries are needed for the default build, the `vorbis` feature, or the `flac` feature. Vorbis uses the pure-Rust `oxivorbis` encoder, and FLAC uses the pure-Rust `flacenc` encoder.
+- The `opus` feature needs the libopus library and `pkg-config` (for example, install `libopus-dev pkg-config` on Debian or Ubuntu).
 
 ### Building
 
@@ -74,9 +75,9 @@ untracker --input my_module.xm --output-dir ./stems --format wav
 #### Audio Formats
 
 - **WAV**: Uncompressed PCM audio (default format)
-- **Vorbis**: Ogg Vorbis compressed audio (requires `vorbis` feature)
-- **Opus**: Opus compressed audio (requires `opus` feature)
-- **FLAC**: Lossless compressed audio (requires `flac` feature)
+- **Vorbis**: Ogg Vorbis compressed audio (requires `vorbis` feature; encoded with the pure-Rust `oxivorbis` encoder)
+- **Opus**: Opus compressed audio (requires `opus` feature; uses libopus)
+- **FLAC**: Lossless compressed audio (requires `flac` feature; encoded with the pure-Rust `flacenc` encoder, 16-bit or 24-bit)
 
 #### Advanced Options
 
@@ -86,7 +87,7 @@ untracker --input my_module.xm --output-dir ./stems --format wav
 - **Stereo Separation**: 0% = mono, 100% = full stereo. Values between 0 and 100 scale linearly. Values above 100% are clamped to full stereo.
 - **Bit Depth**: 16-bit or 24-bit for lossless formats
 - **Opus Bitrate**: Custom bitrate from 64 kbps to 512 kbps
-- **Vorbis Quality**: Scale from 0 (lowest) to 10 (highest)
+- **Vorbis Quality**: Scale from 0 (lowest) to 10 (highest). Values outside 0 to 10 are rejected.
 
 ## Notes
 

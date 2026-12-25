@@ -44,7 +44,7 @@ struct Args {
     #[arg(long, default_value_t = 128)]
     opus_bitrate: u32,
 
-    /// Vorbis quality level (0-10)
+    /// Vorbis quality level (0-10, higher is better)
     #[arg(long, default_value_t = 5)]
     vorbis_quality: u32,
 
@@ -104,6 +104,13 @@ fn main() -> Result<()> {
 
     if args.bit_depth != 16 && args.bit_depth != 24 {
         return Err(anyhow!("Only 16 or 24 bit depth is supported"));
+    }
+
+    if args.vorbis_quality > 10 {
+        return Err(anyhow!(
+            "Vorbis quality must be between 0 and 10 (got {})",
+            args.vorbis_quality
+        ));
     }
 
     if args.sample_rate < 8000 || args.sample_rate > 192000 {

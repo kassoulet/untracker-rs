@@ -57,9 +57,7 @@ pub struct ExportOptions {
     pub sample_rate: u32,
     pub channels: u32,
     pub bit_depth: u32,
-    #[allow(dead_code)]
     pub opus_bitrate: u32,
-    #[allow(dead_code)]
     pub vorbis_quality: u32,
     pub resample: ResampleMethod,
     /// Stereo separation in percent (0-200).
@@ -130,17 +128,29 @@ fn write_wav_file(samples: &[i16], filename: &Path, options: &ExportOptions) -> 
 
 #[cfg(feature = "vorbis")]
 fn write_vorbis_file(samples: &[i16], filename: &Path, options: &ExportOptions) -> Result<()> {
-    use std::fs::File;
-    use std::io::{BufWriter, Write};
-    let mut file = BufWriter::new(File::create(filename)?);
-    // Placeholder for real vorbis encoding
-    file.write_all(b"OggS")?;
-    file.write_all(&options.sample_rate.to_le_bytes())?;
-    file.write_all(&[options.vorbis_quality as u8])?;
-    for &sample in samples {
-        file.write_all(&sample.to_le_bytes())?;
-    }
-    file.flush()?;
+    use oxivorbis::{Channels, Options, Quality, SampleRate};
+
+    let rate = SampleRate::new(options.sample_rate).ok_or_else(|| {
+        anyhow!(
+            "Vorbis requires a sample rate between 1 and 200000 Hz (got {})",
+            options.sample_rate
+        )
+    })?;
+    let channels = u16::try_from(options.channels)
+        .ok()
+        .and_then(Channels::new)
+        .ok_or_else(|| {
+            anyhow!(
+                "Vorbis requires between 1 and 255 channels (got {})",
+                options.channels
+            )
+        })?;
+    let quality = Quality::new(options.vorbis_quality as f32)
+        .ok_or_else(|| anyhow!("Vorbis quality must be between -1 and 10"))?;
+
+    let encoder_options = Options::default().with_quality(quality);
+    let ogg = oxivorbis::encode(samples, rate, channels, &encoder_options);
+    std::fs::write(filename, ogg)?;
     Ok(())
 }
 
@@ -215,15 +225,47 @@ fn write_opus_file(samples: &[i16], filename: &Path, options: &ExportOptions) ->
 
 #[cfg(feature = "flac")]
 fn write_flac_file(samples: &[i16], filename: &Path, options: &ExportOptions) -> Result<()> {
-    use std::fs::File;
-    use std::io::{BufWriter, Write};
-    let mut file = BufWriter::new(File::create(filename)?);
-    file.write_all(b"fLaC")?;
-    file.write_all(&options.sample_rate.to_le_bytes())?;
-    file.write_all(&[options.bit_depth as u8])?;
-    for &sample in samples {
-        file.write_all(&sample.to_le_bytes())?;
+    use flacenc::bitsink::ByteSink;
+    use flacenc::component::BitRepr;
+    use flacenc::error::Verify;
+    use flacenc::source::MemSource;
+
+    if options.bit_depth != 16 && options.bit_depth != 24 {
+        return Err(anyhow!(
+            "FLAC only supports 16 or 24 bit depth (got {})",
+            options.bit_depth
+        ));
     }
-    file.flush()?;
+    if options.channels == 0 || options.channels > 8 {
+        return Err(anyhow!(
+            "FLAC only supports 1 to 8 channels (got {})",
+            options.channels
+        ));
+    }
+
+    // 24-bit FLAC uses the same high-bit scaling as the 24-bit WAV path.
+    let pcm: Vec<i32> = if options.bit_depth == 24 {
+        samples.iter().map(|&s| (s as i32) << 8).collect()
+    } else {
+        samples.iter().map(|&s| s as i32).collect()
+    };
+
+    let source = MemSource::from_samples(
+        &pcm,
+        options.channels as usize,
+        options.bit_depth as usize,
+        options.sample_rate as usize,
+    );
+    let config = flacenc::config::Encoder::default()
+        .into_verified()
+        .map_err(|(_, e)| anyhow!("Invalid FLAC encoder config: {e}"))?;
+    let stream = flacenc::encode_with_fixed_block_size(&config, source, config.block_size)
+        .map_err(|e| anyhow!("FLAC encoding failed: {e}"))?;
+
+    let mut sink = ByteSink::new();
+    stream
+        .write(&mut sink)
+        .map_err(|e| anyhow!("FLAC stream writing failed: {e}"))?;
+    std::fs::write(filename, sink.as_slice())?;
     Ok(())
 }
